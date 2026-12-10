@@ -1,0 +1,102 @@
+name: Release
+
+# Run by hand. Builds and smoke-tests every target, then publishes all of
+# them as one release tagged hsd-bundle-<hsd>-<build>. A target that fails
+# publishes nothing, and an existing tag is never rebuilt or replaced: a
+# changed bundle is a new build number.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build number (the bundle id is <hsd version>-<build>), e.g. 1
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check the tag is new
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+      bundle: ${{ steps.tag.outputs.bundle }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: tag
+        env:
+          BUILD: ${{ inputs.build }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$BUILD" in ''|*[!0-9]*|0) echo "build number must be a positive integer: $BUILD" >&2; exit 1 ;; esac
+          source versions.env
+          BUNDLE="$HSD_VERSION-$BUILD"
+          TAG="hsd-bundle-$BUNDLE"
+          if gh release view "$TAG" >/dev/null 2>&1 || git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            echo "$TAG exists; a changed bundle takes a new build number" >&2
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "bundle=$BUNDLE" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build.yml
+    with:
+      build: ${{ inputs.build }}
+
+  publish:
+    name: Publish
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: namehold-hsd-*
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        env:
+          BUNDLE: ${{ needs.check.outputs.bundle }}
+        run: |
+          cd dist
+          ls -l
+          test "$(ls namehold-hsd-"$BUNDLE"-*.tar.gz | wc -l)" = 4
+          cat namehold-hsd-"$BUNDLE"-*.tar.gz.sha256 > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          rm -f ./*.tar.gz.sha256
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+          BUNDLE: ${{ needs.check.outputs.bundle }}
+        run: |
+          source versions.env
+          {
+            echo "hsd $HSD_VERSION on Node.js $NODE_VERSION, bundle $BUNDLE, built from $GITHUB_SHA."
+            echo
+            echo "Every archive passed scripts/smoke.sh on its own system before this release was made. SHA-256:"
+            echo
+            echo '```'
+            cat dist/SHA256SUMS
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS \
+            --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
