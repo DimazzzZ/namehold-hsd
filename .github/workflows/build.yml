@@ -1,0 +1,45 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-latest
+          - target: darwin-x64
+            runner: macos-15-intel
+          # Same glibc floor as the wallet's Linux release.
+          - target: linux-x64
+            runner: ubuntu-22.04
+          - target: win-x64
+            runner: windows-latest
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: ./scripts/build.sh "${{ matrix.target }}"
+
+      - name: Smoke test (regtest full node + SPV)
+        run: ./scripts/smoke.sh dist/namehold-hsd-*-"${{ matrix.target }}".tar.gz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: namehold-hsd-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error

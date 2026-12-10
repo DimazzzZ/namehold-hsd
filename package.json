@@ -1,0 +1,8 @@
+{
+  "name": "namehold-hsd-bundle",
+  "private": true,
+  "description": "hsd and its runtime dependencies, installed into the bundle",
+  "dependencies": {
+    "hsd": "8.0.0"
+  }
+}
