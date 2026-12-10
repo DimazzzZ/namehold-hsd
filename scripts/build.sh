@@ -44,7 +44,8 @@ fi
 [ "$EXPECTED" = "$ACTUAL" ] || { echo "node checksum mismatch" >&2; exit 1; }
 
 if [ "$NODE_EXT" = zip ]; then
-  unzip -q "$NODE_PKG.zip"
+  # Git Bash on the Windows runners has no unzip; 7-Zip is preinstalled.
+  if command -v unzip >/dev/null; then unzip -q "$NODE_PKG.zip"; else 7z x -bd -y "$NODE_PKG.zip" >/dev/null; fi
   NODE_BIN="$WORK/$NODE_PKG/node.exe"
   NPM_CLI="$WORK/$NODE_PKG/node_modules/npm/bin/npm-cli.js"
 else
